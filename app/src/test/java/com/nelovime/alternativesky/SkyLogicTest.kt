@@ -2,6 +2,8 @@ package com.nelovime.alternativesky
 
 import com.nelovime.alternativesky.data.AlertLevel
 import com.nelovime.alternativesky.data.AppUpdater
+import com.nelovime.alternativesky.data.ExternalIntelRepository
+import com.nelovime.alternativesky.data.ExternalSourceKind
 import com.nelovime.alternativesky.data.FeedEvent
 import com.nelovime.alternativesky.data.GeoCatalog
 import com.nelovime.alternativesky.data.NetworkMode
@@ -238,5 +240,23 @@ class SkyLogicTest {
                 isQuietHoursNow = false
             )
         )
+    }
+
+    @Test
+    fun `telegram parser extracts official Rosaviatsiya airport notice`() {
+        val sampleHtml = """
+            <div data-post="favt_info/5521">
+              <div class="tgme_widget_message_text">Аэропорт <b>УХТА</b><br/>СНЯТЫ ограничения на прием и выпуск воздушных судов. Говорит Росавиация | MAX</div>
+              <time datetime="2026-12-20T10:44:10+00:00"></time>
+            </div>
+        """.trimIndent()
+        val parsed = ExternalIntelRepository.parseTelegramChannelHtml(ExternalSourceKind.ROSAVIATSIA, sampleHtml)
+        assertEquals(1, parsed.size)
+        val item = parsed.first()
+        assertEquals("https://t.me/favt_info/5521", item.url)
+        assertTrue(item.isAirport)
+        assertTrue(item.title.contains("УХТА"))
+        assertTrue(item.publishedAtMillis > 0L)
+        assertFalse(item.summary.contains("Говорит Росавиация"))
     }
 }

@@ -1,7 +1,10 @@
 package com.nelovime.alternativesky.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -22,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,6 +64,7 @@ fun RegionDetailSheetOverlay(
     regionName: String?,
     snapshot: RadarStateSnapshot,
     settings: SkySettings,
+    externalIntel: ExternalIntelSnapshot = ExternalIntelSnapshot(),
     onToggleWatchRegion: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -122,6 +128,7 @@ fun RegionDetailSheetOverlay(
                     regionName = lastRegion,
                     snapshot = snapshot,
                     settings = settings,
+                    externalIntel = externalIntel,
                     isTablet = isTablet,
                     onToggleWatchRegion = onToggleWatchRegion,
                     onDismiss = onDismiss
@@ -136,11 +143,13 @@ private fun RegionDetailContentCard(
     regionName: String,
     snapshot: RadarStateSnapshot,
     settings: SkySettings,
+    externalIntel: ExternalIntelSnapshot,
     isTablet: Boolean,
     onToggleWatchRegion: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalSkyPalette.current
+    val context = LocalContext.current
     val alert = snapshot.regions[regionName]
     val level = alert?.level ?: AlertLevel.CALM
     val isWatched = regionName in settings.watchedRegions
@@ -162,9 +171,27 @@ private fun RegionDetailContentCard(
     val statusLabel = alert?.combinedStatusLabel()
         ?: if (hasCarpet && level.isThreat) "${level.calmLabel} и Ковёр" else level.calmLabel
 
-    val relatedEvents = snapshot.feedEvents.filter {
-        it.regionName == regionName || regionName.lowercase() in it.text.lowercase()
-    }.take(8)
+    val regionStem = regionName.lowercase()
+        .replace(" область", "")
+        .replace(" край", "")
+        .replace("республика ", "")
+    val allRelatedEvents = remember(snapshot.feedEvents, regionName) {
+        snapshot.feedEvents.filter {
+            it.regionName == regionName || (regionStem.length >= 4 && regionStem in it.text.lowercase())
+        }
+    }
+    var showAllEvents by remember(regionName) { mutableStateOf(false) }
+    val relatedEvents = if (showAllEvents) allRelatedEvents.take(40) else allRelatedEvents.take(12)
+
+    val relatedExternal = remember(externalIntel.items, regionName, closedAirports) {
+        if (!settings.showExternalSources) return@remember emptyList()
+        val airportNames = closedAirports.map { it.name.lowercase() }.filter { it.length >= 4 }
+        externalIntel.items.filter { item ->
+            item.regionName == regionName ||
+                (regionStem.length >= 4 && (regionStem in item.title.lowercase() || regionStem in item.summary.lowercase())) ||
+                airportNames.any { it in item.summary.lowercase() }
+        }.take(6)
+    }
     val relatedDirections = snapshot.directions.filter {
         regionName.lowercase() in it.toName.lowercase() || regionName.lowercase() in it.text.lowercase()
     }
@@ -372,6 +399,100 @@ private fun RegionDetailContentCard(
                     )
                 }
 
+                // Cross-source confirmation (ВРВ / ЛПР / Локатор России) + raw tags/source_text
+                if (alert != null && (snapshot.sources.isNotEmpty() || alert.typeTags.isNotEmpty() || (settings.showRawDetails && alert.sourceText.isNotBlank()))) {
+                    val reports = alert.sourceReports
+                    val allSources = snapshot.sources
+                    if (allSources.isNotEmpty() && (level.isThreat || hasCarpet || reports.isNotEmpty())) {
+                        val confirmedCount = reports.size
+                        SkyGlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), refract = false) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Сверка источников: $confirmedCount из ${allSources.size}",
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                ChipWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 6.dp) {
+                                    allSources.forEach { src ->
+                                        val rep = reports.firstOrNull { it.sourceId == src.id }
+                                        val chipColor = if (rep != null) palette.colorForLevel(rep.level) else palette.textMuted
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(chipColor.copy(alpha = if (rep != null) 0.18f else 0.10f))
+                                                .border(1.dp, chipColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (rep != null) "${src.label}: ${rep.level.calmLabel}" else "${src.label}: тихо",
+                                                color = if (rep != null) palette.textPrimary else palette.textMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                if (settings.showRawDetails) {
+                                    reports.filter { it.sourceText.isNotBlank() }.forEach { rep ->
+                                        Text(
+                                            text = "${rep.label}: ${rep.sourceText}",
+                                            color = palette.textSecondary,
+                                            fontSize = 11.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (alert.typeTags.isNotEmpty()) {
+                        ChipWrapRow(horizontalSpacing = 6.dp, verticalSpacing = 6.dp) {
+                            alert.typeTags.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(palette.accent.copy(alpha = 0.15f))
+                                        .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        color = palette.textPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (settings.showRawDetails && alert.sourceText.isNotBlank()) {
+                        SkyGlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), refract = false) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Исходная запись мониторинга",
+                                    color = palette.accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = alert.sourceText,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Closed Airports in this region (План «Ковёр»)
                 if (closedAirports.isNotEmpty()) {
                     SectionHeader("План «Ковёр» в аэропортах (${closedAirports.size})")
@@ -409,9 +530,14 @@ private fun RegionDetailContentCard(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
-                                                text = "Временные ограничения на приём и выпуск рейсов",
+                                                text = if (settings.showRawDetails && airport.sourceText.isNotBlank()) {
+                                                    airport.sourceText
+                                                } else {
+                                                    "Временные ограничения на приём и выпуск рейсов"
+                                                },
                                                 color = palette.textSecondary,
-                                                fontSize = 11.sp
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp
                                             )
                                         }
                                     }
@@ -468,7 +594,7 @@ private fun RegionDetailContentCard(
                         horizontalSpacing = 8.dp,
                         verticalSpacing = 8.dp
                     ) {
-                        districts.take(24).forEach { d ->
+                        districts.take(60).forEach { d ->
                             val c = palette.colorForLevel(d.level)
                             Box(
                                 modifier = Modifier
@@ -491,34 +617,47 @@ private fun RegionDetailContentCard(
                 if (cityMarkers.isNotEmpty()) {
                     SectionHeader("Города и точки фиксации (${cityMarkers.size})")
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        cityMarkers.take(6).forEach { city ->
+                        cityMarkers.take(20).forEach { city ->
                             SkyGlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), refract = false) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = city.name,
-                                            color = palette.textPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = "${city.distanceKm} км (${city.bearing}) · ${city.level.calmLabel}",
-                                            color = palette.textSecondary,
-                                            fontSize = 12.sp
-                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = city.name + if (city.typeTags.isNotEmpty()) " · ${city.typeTags.joinToString("/")}" else "",
+                                                color = palette.textPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${city.distanceKm} км (${city.bearing}) · ${city.level.calmLabel}",
+                                                color = palette.textSecondary,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                        if (city.etaMinutes != null) {
+                                            Text(
+                                                text = GeoCatalog.formatEta(city.etaMinutes),
+                                                color = palette.accent,
+                                                fontFamily = MeloyaviSansFont,
+                                                fontSize = 13.sp
+                                            )
+                                        }
                                     }
-                                    if (city.etaMinutes != null) {
+                                    if (settings.showRawDetails && city.sourceText.isNotBlank()) {
                                         Text(
-                                            text = GeoCatalog.formatEta(city.etaMinutes),
-                                            color = palette.accent,
-                                            fontFamily = MeloyaviSansFont,
-                                            fontSize = 13.sp
+                                            text = city.sourceText,
+                                            color = palette.textMuted,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp
                                         )
                                     }
                                 }
@@ -589,11 +728,80 @@ private fun RegionDetailContentCard(
                     }
                 }
 
+                // External confirmation (Росавиация @favt_info & Russian news RSS)
+                if (relatedExternal.isNotEmpty()) {
+                    SectionHeader("Росавиация и СМИ по региону (${relatedExternal.size})")
+                    relatedExternal.forEach { item ->
+                        SkyGlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            refract = false,
+                            onClick = {
+                                if (item.url.startsWith("https://")) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)))
+                                    }
+                                }
+                            }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.source.label,
+                                        color = if (item.source == ExternalSourceKind.ROSAVIATSIA) palette.statusAirport else palette.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (item.publishedAtMillis > 0L) {
+                                            Text(
+                                                text = formatTimestamp(item.publishedAtMillis),
+                                                color = palette.textMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = "Открыть источник",
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = item.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Recent chronology
                 if (relatedEvents.isNotEmpty()) {
-                    SectionHeader("Хронология сообщений")
+                    SectionHeader("Хронология сообщений (${allRelatedEvents.size})")
                     relatedEvents.forEach { ev ->
-                        SkyGlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), refract = false) {
+                        var expandedEv by remember(ev.id) { mutableStateOf(false) }
+                        SkyGlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(),
+                            shape = RoundedCornerShape(16.dp),
+                            refract = false,
+                            onClick = { expandedEv = !expandedEv }
+                        ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -602,8 +810,14 @@ private fun RegionDetailContentCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    val srcLine = buildString {
+                                        append(ev.sourceLabel)
+                                        if (ev.channel.isNotBlank() && !ev.channel.equals(ev.sourceId, ignoreCase = true)) {
+                                            append(" · @${ev.channel}")
+                                        }
+                                    }
                                     Text(
-                                        text = ev.sourceLabel,
+                                        text = srcLine,
                                         color = palette.accent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -618,9 +832,28 @@ private fun RegionDetailContentCard(
                                     text = ev.text,
                                     color = palette.textPrimary,
                                     fontSize = 12.sp,
-                                    lineHeight = 17.sp
+                                    lineHeight = 17.sp,
+                                    maxLines = if (expandedEv) 30 else 6
                                 )
                             }
+                        }
+                    }
+                    if (!showAllEvents && allRelatedEvents.size > relatedEvents.size) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .clickable { showAllEvents = true }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Показать ещё (${allRelatedEvents.size - relatedEvents.size})",
+                                color = palette.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
                 }

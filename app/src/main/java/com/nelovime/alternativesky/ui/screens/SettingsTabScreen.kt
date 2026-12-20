@@ -199,6 +199,18 @@ fun SettingsTabScreen(
                         checked = settings.showForecastInsight,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showForecastInsight = v) } }
                     )
+                    SettingToggleRow(
+                        title = "Подробный режим (без сглаживания)",
+                        subtitle = "Исходные формулировки, сверка ВРВ/ЛПР/Локатор и метки FPV/МВШ/ПВО",
+                        checked = settings.showRawDetails,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showRawDetails = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Росавиация и СМИ в сводке",
+                        subtitle = "Подтягивать @favt_info, ТАСС, РИА, Интерфакс и Лента.ру (только при открытии)",
+                        checked = settings.showExternalSources,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showExternalSources = v) } }
+                    )
                 }
             }
         }

@@ -76,6 +76,15 @@ data class DistrictInfo(
     val lastEventTs: Long
 )
 
+data class SourceReport(
+    val sourceId: String,
+    val label: String,
+    val level: AlertLevel,
+    val hasCarpet: Boolean,
+    val sourceText: String,
+    val typeTags: List<String> = emptyList()
+)
+
 data class RegionAlert(
     val regionName: String,
     val level: AlertLevel,
@@ -92,7 +101,9 @@ data class RegionAlert(
     val etaMinutes: Int?,
     val districts: List<DistrictInfo> = emptyList(),
     val cityMarkers: List<CityMarker> = emptyList(),
-    val closedAirports: List<AirportStatus> = emptyList()
+    val closedAirports: List<AirportStatus> = emptyList(),
+    val typeTags: List<String> = emptyList(),
+    val sourceReports: List<SourceReport> = emptyList()
 ) {
     val hasCarpet: Boolean
         get() = hasAviation || closedAirports.isNotEmpty() || level == AlertLevel.AIRPORT_CARPET
@@ -124,7 +135,8 @@ data class CityMarker(
     val sourceText: String,
     val distanceKm: Int,
     val bearing: String,
-    val etaMinutes: Int?
+    val etaMinutes: Int?,
+    val typeTags: List<String> = emptyList()
 )
 
 data class AirportStatus(
@@ -167,7 +179,8 @@ data class FeedEvent(
     val etaMinutes: Int?,
     val level: AlertLevel,
     val isAirport: Boolean = false,
-    val hasBpla: Boolean = false
+    val hasBpla: Boolean = false,
+    val channel: String = ""
 ) {
     fun combinedLabel(): String = when (level) {
         AlertLevel.CRITICAL -> when {
@@ -213,7 +226,12 @@ data class RadarStateSnapshot(
     val sources: List<SourceInfo> = emptyList(),
     val activeThreatRegionsCount: Int = 0,
     val activeCityMarkersCount: Int = 0,
-    val closedAirportsCount: Int = 0
+    val closedAirportsCount: Int = 0,
+    val feedFailover: Boolean = false,
+    val feedType: String = "",
+    val bridgeAlertText: String? = null,
+    val seaMarkersCount: Int = 0,
+    val routeMarkersCount: Int = 0
 )
 
 data class SkySettings(
@@ -260,6 +278,8 @@ data class SkySettings(
     val showAirportsOnMap: Boolean = true,
     val showDirectionsOnMap: Boolean = true,
     val showForecastInsight: Boolean = true,
+    val showRawDetails: Boolean = true,
+    val showExternalSources: Boolean = true,
     val selectedSourceFilter: String = "__all__",
     val newYearModeEnabled: Boolean = isNewYearSeasonNow(),
     val onboardingCompleted: Boolean = false

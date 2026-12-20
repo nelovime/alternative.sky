@@ -68,6 +68,8 @@ class SettingsStore private constructor(context: Context) {
             showAirportsOnMap = prefs.getBoolean(KEY_SHOW_AIRPORTS, default.showAirportsOnMap),
             showDirectionsOnMap = prefs.getBoolean(KEY_SHOW_DIRECTIONS, default.showDirectionsOnMap),
             showForecastInsight = prefs.getBoolean(KEY_SHOW_FORECAST, default.showForecastInsight),
+            showRawDetails = prefs.getBoolean(KEY_SHOW_RAW_DETAILS, default.showRawDetails),
+            showExternalSources = prefs.getBoolean(KEY_SHOW_EXTERNAL_SOURCES, default.showExternalSources),
             selectedSourceFilter = prefs.getString(KEY_SOURCE_FILTER, default.selectedSourceFilter) ?: default.selectedSourceFilter,
             newYearModeEnabled = if (prefs.contains(KEY_NEW_YEAR_MODE)) {
                 prefs.getBoolean(KEY_NEW_YEAR_MODE, default.newYearModeEnabled)
@@ -118,6 +120,8 @@ class SettingsStore private constructor(context: Context) {
             .putBoolean(KEY_SHOW_AIRPORTS, s.showAirportsOnMap)
             .putBoolean(KEY_SHOW_DIRECTIONS, s.showDirectionsOnMap)
             .putBoolean(KEY_SHOW_FORECAST, s.showForecastInsight)
+            .putBoolean(KEY_SHOW_RAW_DETAILS, s.showRawDetails)
+            .putBoolean(KEY_SHOW_EXTERNAL_SOURCES, s.showExternalSources)
             .putString(KEY_SOURCE_FILTER, s.selectedSourceFilter)
             .putBoolean(KEY_NEW_YEAR_MODE, s.newYearModeEnabled)
             .putBoolean(KEY_ONBOARDING_DONE, s.onboardingCompleted)
@@ -299,6 +303,8 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_SHOW_AIRPORTS = "show_airports"
         private const val KEY_SHOW_DIRECTIONS = "show_directions"
         private const val KEY_SHOW_FORECAST = "show_forecast"
+        private const val KEY_SHOW_RAW_DETAILS = "show_raw_details"
+        private const val KEY_SHOW_EXTERNAL_SOURCES = "show_external_sources"
         private const val KEY_SOURCE_FILTER = "source_filter"
         private const val KEY_NEW_YEAR_MODE = "new_year_mode"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"

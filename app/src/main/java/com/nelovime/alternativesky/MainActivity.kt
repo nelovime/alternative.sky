@@ -132,6 +132,7 @@ private fun AlternativeSkyRoot(
     var selectedTab by remember { mutableStateOf(SkyTab.MAP) }
     var snapshot by remember { mutableStateOf(RadarStateSnapshot()) }
     var networkStatus by remember { mutableStateOf(NetworkStatusInfo()) }
+    var externalIntel by remember { mutableStateOf(ExternalIntelRepository.loadCached(context)) }
     var isLoading by remember { mutableStateOf(true) }
     var selectedRegionForSheet by remember { mutableStateOf<String?>(null) }
     var isResumed by remember { mutableStateOf(true) }
@@ -224,6 +225,10 @@ private fun AlternativeSkyRoot(
                 SkyWidgetProvider.updateAll(context)
                 BackgroundMonitor.scheduleAdaptiveAlarm(context, curSettings, outcome.snapshot)
                 isLoading = false
+                if (curSettings.showExternalSources) {
+                    externalIntel = externalIntel.copy(isLoading = true)
+                    externalIntel = ExternalIntelRepository.fetchAll(context, force = true)
+                }
             }
         }
     }
@@ -286,6 +291,18 @@ private fun AlternativeSkyRoot(
                 isLoading = false
                 val waitSec = maxOf(25, snapshot.pollIntervalSec)
                 delay(waitSec * 1000L)
+            }
+        }
+    }
+
+    // Foreground-only external intel (Rosaviatsiya @favt_info + RSS), 10 min cache — never runs in BackgroundMonitor
+    LaunchedEffect(lifecycleOwner, settings.showExternalSources) {
+        if (!settings.showExternalSources) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                externalIntel = externalIntel.copy(isLoading = true)
+                externalIntel = ExternalIntelRepository.fetchAll(context, force = false)
+                delay(10 * 60_000L)
             }
         }
     }
@@ -405,6 +422,7 @@ private fun AlternativeSkyRoot(
                                     SkyTab.FEED -> FeedTabScreen(
                                         snapshot = snapshot,
                                         settings = settings,
+                                        externalIntel = externalIntel,
                                         onChangeSourceFilter = { src ->
                                             store.update { it.copy(selectedSourceFilter = src) }
                                         },
@@ -491,6 +509,7 @@ private fun AlternativeSkyRoot(
                         regionName = selectedRegionForSheet,
                         snapshot = snapshot,
                         settings = settings,
+                        externalIntel = externalIntel,
                         onToggleWatchRegion = { r ->
                             store.update { s ->
                                 val next = if (r in s.watchedRegions) s.watchedRegions - r else s.watchedRegions + r

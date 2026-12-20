@@ -202,7 +202,8 @@ object RadarRepository {
                         sourceText = c.optString("source_text").trim(),
                         distanceKm = dist,
                         bearing = bearing,
-                        etaMinutes = eta
+                        etaMinutes = eta,
+                        typeTags = extractTypeTags(c)
                     )
                 )
             }
@@ -251,6 +252,38 @@ object RadarRepository {
             .filter { it.closed && it.region.isNotEmpty() }
             .groupBy { it.region }
 
+        // 3b. Cross-check each individual monitoring network inside root.states (ВРВ, ЛПР, Локатор России)
+        val sourceLabelsById = sources.associate { it.id to it.label }
+        val sourceReportsByRegion = mutableMapOf<String, MutableList<SourceReport>>()
+        val statesObj = root.optJSONObject("states")
+        if (statesObj != null) {
+            statesObj.keys().forEach { srcId ->
+                if (srcId == "__all__") return@forEach
+                val srcState = statesObj.optJSONObject(srcId) ?: return@forEach
+                val srcRegs = srcState.optJSONObject("regions") ?: return@forEach
+                val srcLabel = sourceLabelsById[srcId] ?: srcId
+                srcRegs.keys().forEach { rawName ->
+                    val rObj = srcRegs.optJSONObject(rawName) ?: return@forEach
+                    val normName = GeoCatalog.normalizeRegionName(rawName)
+                    val srcLevel = resolveAlertLevel(rObj)
+                    val srcText = rObj.optString("source_text").trim()
+                    val srcCarpet = rObj.optBoolean("aviation")
+                    if (srcLevel != AlertLevel.CALM || srcText.isNotEmpty() || srcCarpet) {
+                        sourceReportsByRegion.getOrPut(normName) { mutableListOf() }.add(
+                            SourceReport(
+                                sourceId = srcId,
+                                label = srcLabel,
+                                level = srcLevel,
+                                hasCarpet = srcCarpet,
+                                sourceText = srcText,
+                                typeTags = extractTypeTags(rObj)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
         // 4. Regions (combine bpla/rocket/attention + closed airport «Ковёр»)
         val regionsMap = mutableMapOf<String, RegionAlert>()
         val regionsObj = sourceRoot.optJSONObject("regions") ?: root.optJSONObject("regions") ?: JSONObject()
@@ -276,6 +309,7 @@ object RadarRepository {
             } ?: closedInRegion.firstOrNull()?.bearing ?: "—"
             val eta = GeoCatalog.estimateFlightMinutes(dist, level)
             val sourceText = rObj.optString("source_text").trim()
+            val tags = extractTypeTags(rObj, extraCarpet = hasAviation)
 
             regionsMap[region] = RegionAlert(
                 regionName = region,
@@ -300,7 +334,9 @@ object RadarRepository {
                 etaMinutes = eta,
                 districts = regionDistricts,
                 cityMarkers = regionCities,
-                closedAirports = closedInRegion
+                closedAirports = closedInRegion,
+                typeTags = tags,
+                sourceReports = sourceReportsByRegion[region].orEmpty()
             )
         }
 
@@ -387,7 +423,7 @@ object RadarRepository {
         }
 
         val feedEvents = buildList {
-            val limit = minOf(messagesArr.length(), 140)
+            val limit = minOf(messagesArr.length(), 400)
             for (i in 0 until limit) {
                 val m = messagesArr.optJSONObject(i) ?: continue
                 val text = m.optString("text").trim()
@@ -426,7 +462,8 @@ object RadarRepository {
                         etaMinutes = eta,
                         level = level,
                         isAirport = isAirport,
-                        hasBpla = hasBpla
+                        hasBpla = hasBpla,
+                        channel = m.optString("channel").trim()
                     )
                 )
             }
@@ -456,6 +493,16 @@ object RadarRepository {
             }
         }.sortedByDescending { it.probability }
 
+        val bridgeRaw = root.opt("crimea_bridge")
+        val bridgeText = when (bridgeRaw) {
+            is String -> bridgeRaw.trim().takeIf { it.isNotEmpty() && it != "null" }
+            is JSONObject -> bridgeRaw.optString("text")
+                .ifBlank { bridgeRaw.optString("status") }
+                .trim()
+                .takeIf { it.isNotEmpty() }
+            else -> null
+        }
+
         return RadarStateSnapshot(
             hasLoadedOnce = true,
             fetchedAtMillis = System.currentTimeMillis(),
@@ -472,8 +519,25 @@ object RadarRepository {
             sources = sources,
             activeThreatRegionsCount = regionsMap.values.count { it.level.isThreat },
             activeCityMarkersCount = citiesList.count { it.level.isThreat },
-            closedAirportsCount = airports.count { it.closed }
+            closedAirportsCount = airports.count { it.closed },
+            feedFailover = root.optBoolean("feed_failover", false),
+            feedType = root.optString("feed_type").trim(),
+            bridgeAlertText = bridgeText,
+            seaMarkersCount = root.optJSONArray("sea_markers")?.length() ?: 0,
+            routeMarkersCount = root.optJSONArray("route_markers")?.length() ?: 0
         )
+    }
+
+    private fun extractTypeTags(obj: JSONObject, extraCarpet: Boolean = false): List<String> = buildList {
+        if (obj.optBoolean("rocket") || obj.optBoolean("rocket_level") || obj.optBoolean("rocketOnRegion")) add("Ракета")
+        if (obj.optBoolean("pvo")) add("ПВО")
+        if (obj.optBoolean("explosionOnRegion")) add("Взрыв")
+        if (obj.optBoolean("bpla") || obj.optBoolean("bplaFill")) add("БПЛА")
+        if (obj.optBoolean("uab") || obj.optBoolean("uabFill")) add("УАБ")
+        if (obj.optBoolean("mvsh") || obj.optBoolean("mvshFill")) add("МВШ")
+        if (obj.optBoolean("fpv")) add("FPV")
+        if (obj.optBoolean("attention")) add("Внимание")
+        if (obj.optBoolean("aviation") || extraCarpet) add("Ковёр")
     }
 
     private fun resolveAirportRegion(
