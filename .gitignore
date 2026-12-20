@@ -1,0 +1,30 @@
+# Gradle / Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine & SDK configuration
+local.properties
+
+# Signing keys & secrets (NEVER commit!)
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# OS / temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.apk
+*.aab

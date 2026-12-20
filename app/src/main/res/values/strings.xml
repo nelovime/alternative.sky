@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">alternative.sky</string>
+    <string name="widget_description">Текущий статус неба, ближайшая активность и закрытые аэропорты</string>
+    <string name="tile_label">alternative.sky</string>
+</resources>
